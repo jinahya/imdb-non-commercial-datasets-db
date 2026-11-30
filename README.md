@@ -1,8 +1,15 @@
 # imdb-non-commercial-datasets-db
 
 Builds a SQLite database (`imdb-non-commercial-datasets.sqlite3`) from the
-[IMDb non-commercial datasets](https://developer.imdb.com/non-commercial-datasets/)
+[IMDb non-commercial datasets](https://data.imdb.com/non-commercial-datasets/)
 published at <https://datasets.imdbws.com/>.
+
+> **The code here is MIT-licensed. The data is not.** The databases this script
+> builds contain IMDb data and may be used only for **individual, personal and
+> non-commercial** purposes under IMDb's terms. Do not share or publish them.
+> See [Licenses](#licenses).
+
+Information courtesy of IMDb (https://www.imdb.com). Used with permission.
 
 ## Requirements
 
@@ -142,7 +149,49 @@ SELECT b.primaryTitle, b.startYear, r.averageRating
  ORDER BY r.averageRating DESC;
 ```
 
-## Data license
+## Licenses
 
-The data is for personal and non-commercial use only. See the
-[IMDb terms](https://developer.imdb.com/non-commercial-datasets/).
+### This repository: MIT
+
+The source code and documentation in this repository (`build.py`, `README.md`,
+`.schema.sql` and so on) are released under the [MIT License](LICENSE). You may
+use, modify and redistribute them freely, including commercially.
+
+This repository contains no IMDb data. The downloaded files (`downloads/`) and
+the generated databases (`*.sqlite3`) are excluded by `.gitignore`.
+
+### The IMDb data: personal and non-commercial use only
+
+The datasets, and every database built from them by this script (including the
+smaller sample), are IMDb data and remain subject to IMDb's terms, not to the
+MIT License. Whoever runs the script and uses the databases must follow:
+
+- [IMDb Non-Commercial Datasets](https://data.imdb.com/non-commercial-datasets/):
+  "Subsets of IMDb data are available for access to customers for personal and
+  non-commercial use. You can hold local copies of this data, and it is subject
+  to our terms and conditions."
+- [Can I use IMDb data in my software?](https://help.imdb.com/article/imdb/general-information/can-i-use-imdb-data-in-my-software/G5JTRESSHJBBHTGX)
+  (IMDb's non-commercial licensing terms)
+- [IMDb Conditions of Use](https://www.imdb.com/conditions)
+
+In summary (read the pages above for the authoritative text, as of 2026-11):
+
+- **Personal and non-commercial use only.** "The data can only be used for
+  personal and non-commercial use and must not be altered/republished/resold/
+  repurposed to create any kind of online/offline database of movie information
+  (except for individual personal use)."
+- **Do not redistribute the databases.** Building them for your own use is
+  covered by the personal-use exception; sharing or publishing them, including
+  `imdb-non-commercial-datasets-smaller.sqlite3`, is not.
+- **Attribution is required.** Anything you make with the data must include:
+  "Information courtesy of IMDb (https://www.imdb.com). Used with permission."
+- **Use only the published datasets.** No scraping or robots on the IMDb site;
+  data not in the datasets is not available for non-commercial use.
+- **Permission can be withdrawn.** "IMDb reserves the right to withdraw
+  permission to use the data at any time at our discretion."
+- **Commercial use needs a license from IMDb.** See
+  [IMDb licensing](https://www.imdb.com/licensing/) or
+  <https://developer.imdb.com/>.
+
+This summary is not legal advice. IMDb's terms take precedence over anything
+written here.
