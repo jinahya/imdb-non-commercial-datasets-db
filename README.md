@@ -7,9 +7,9 @@ published at <https://datasets.imdbws.com/>.
 ## Requirements
 
 - Python 3.9+ with SQLite 3.37+ (for `STRICT` tables). No third-party packages.
-- Disk: about 2 GB for `downloads/` and 25 GB for the database. A rebuild keeps
+- Disk: about 2 GB for `downloads/` and 23 GB for the database. A rebuild keeps
   the old database until the new one is ready, and vacuuming writes a compacted
-  copy before replacing it, so allow about 52 GB in total.
+  copy before replacing it, so allow about 50 GB in total.
 - Time: about 20 minutes to download and 25 minutes to build (measured 2026-11).
 
 ## Usage
@@ -52,37 +52,61 @@ What is complete in the sample:
 - A kept series has only its 3 most-voted episodes.
 - A kept name has all of its professions, but only the credits and "known for"
   links that belong to kept titles.
+
 It has the same tables, indexes and foreign keys as the full database, so every
 foreign key holds, but no build metadata tables (`_meta`, `_build`, `_orphans`).
 
 ## Schema
 
-The full DDL is in [`.schema.sql`](.schema.sql). Tables are `STRICT` and
-`WITHOUT ROWID`, and the database uses `auto_vacuum = FULL`.
+The full DDL is in [`.schema.sql`](.schema.sql). All tables are `STRICT` and
+`WITHOUT ROWID`, and the database uses `auto_vacuum = FULL`. The tables fall into
+three groups.
 
-One table per file (`.` → `_`), with the original column names. `\N` becomes
-`NULL`; years, counts, `ordering` and flags are `INTEGER`; `averageRating` is `REAL`.
+### 1. Dataset tables (loaded from the files)
 
-| Table | Primary key | Rows (2026-11) |
-|---|---|---|
-| `title_basics` | `tconst` | 13.0M |
-| `title_akas` | `titleId, ordering` | 60.7M |
-| `title_crew` | `tconst` | 13.0M |
-| `title_episode` | `tconst` | 10.1M |
-| `title_principals` | `tconst, ordering` | 103.1M |
-| `title_ratings` | `tconst` | 1.7M |
-| `name_basics` | `nconst` | 15.9M |
+One table per file (`.` → `_`), with the original columns and names, loaded as
+published. `\N` becomes `NULL`; years, counts, `ordering` and flags are
+`INTEGER`; `averageRating` is `REAL`. List columns such as `genres` stay as the
+original comma-separated text.
 
-Junction tables split the comma-separated list columns into rows. `ordinal` is the
-1-based position in the original list.
+| Table | Source file | Primary key | Rows (2026-11) | Contents |
+|---|---|---|---|---|
+| `title_basics` | `title.basics.tsv.gz` | `tconst` | 13.0M | Every title: movies, series, episodes, shorts, games… |
+| `title_akas` | `title.akas.tsv.gz` | `titleId, ordering` | 60.7M | Alternate titles by region and language |
+| `title_crew` | `title.crew.tsv.gz` | `tconst` | 13.0M | Directors and writers, as comma-separated lists |
+| `title_episode` | `title.episode.tsv.gz` | `tconst` | 10.1M | Episode → series, season and episode number |
+| `title_principals` | `title.principals.tsv.gz` | `tconst, ordering` | 103.1M | Principal cast and crew per title |
+| `title_ratings` | `title.ratings.tsv.gz` | `tconst` | 1.7M | Average rating and vote count |
+| `name_basics` | `name.basics.tsv.gz` | `nconst` | 15.9M | Every person: cast, crew… |
 
-| Table | Columns | From |
-|---|---|---|
-| `title_genre` | `tconst, genre, ordinal` | `title_basics.genres` |
-| `title_director` | `tconst, nconst, ordinal` | `title_crew.directors` |
-| `title_writer` | `tconst, nconst, ordinal` | `title_crew.writers` |
-| `name_profession` | `nconst, profession, ordinal` | `name_basics.primaryProfession` |
-| `name_known_for` | `nconst, tconst, ordinal` | `name_basics.knownForTitles` |
+`title_basics` and `name_basics` are the two roots: every other table refers to
+one or both of them.
+
+### 2. Derived junction tables (built from list columns)
+
+Not in the datasets. The build splits each comma-separated list column into one
+row per value, so the lists can be joined and indexed. `ordinal` is the 1-based
+position in the original list; a value repeated within one list is kept once.
+
+| Table | Columns | Split from | Rows (2026-11) | Joins |
+|---|---|---|---|---|
+| `title_genre` | `tconst, genre, ordinal` | `title_basics.genres` | 20.3M | title → genres |
+| `title_director` | `tconst, nconst, ordinal` | `title_crew.directors` | 9.6M | title ↔ name |
+| `title_writer` | `tconst, nconst, ordinal` | `title_crew.writers` | 15.3M | title ↔ name |
+| `name_profession` | `nconst, profession, ordinal` | `name_basics.primaryProfession` | 17.6M | name → professions |
+| `name_known_for` | `nconst, tconst, ordinal` | `name_basics.knownForTitles` | 25.6M | name ↔ title |
+
+The source list columns are kept unchanged in the dataset tables.
+
+### 3. Build metadata tables
+
+Written by `build.py`, not in the smaller database.
+
+| Table | Contents |
+|---|---|
+| `_meta` | Each source file's `Last-Modified`, the rows loaded from it and when |
+| `_build` | Build options (`drop_orphans` = `0` or `1`) |
+| `_orphans` | Rows deleted per foreign key (not present with `--keep-orphans`) |
 
 ### Foreign keys
 
@@ -104,12 +128,6 @@ datasets (as of 2026-11: 7,858 `title_principals.nconst`, 1,190
   `name_basics.knownForTitles`) are left as published and may still contain the
   missing IDs.
 - **`--keep-orphans`:** those rows are kept. `PRAGMA foreign_key_check` lists them.
-
-### Metadata
-
-- `_meta`: each source file's `Last-Modified`, the rows loaded from it and when.
-- `_build`: build options (`drop_orphans` = `0` or `1`).
-- `_orphans`: rows deleted per foreign key (not present with `--keep-orphans`).
 
 ## Example
 
