@@ -17,7 +17,7 @@ CREATE TABLE "title_genre" (
   "genre" TEXT NOT NULL,
   "ordinal" INTEGER NOT NULL,
   PRIMARY KEY ("tconst", "genre"),
-  FOREIGN KEY ("tconst") REFERENCES "title_basics" ("tconst")
+  FOREIGN KEY ("tconst") REFERENCES "title_basics" ("tconst") ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;
 CREATE TABLE "title_akas" (
   "titleId" TEXT NOT NULL,
@@ -29,30 +29,30 @@ CREATE TABLE "title_akas" (
   "attributes" TEXT,
   "isOriginalTitle" INTEGER,
   PRIMARY KEY ("titleId", "ordering"),
-  FOREIGN KEY ("titleId") REFERENCES "title_basics" ("tconst")
+  FOREIGN KEY ("titleId") REFERENCES "title_basics" ("tconst") ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;
 CREATE TABLE "title_crew" (
   "tconst" TEXT NOT NULL,
   "directors" TEXT,
   "writers" TEXT,
   PRIMARY KEY ("tconst"),
-  FOREIGN KEY ("tconst") REFERENCES "title_basics" ("tconst")
+  FOREIGN KEY ("tconst") REFERENCES "title_basics" ("tconst") ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;
 CREATE TABLE "title_director" (
   "tconst" TEXT NOT NULL,
   "nconst" TEXT NOT NULL,
   "ordinal" INTEGER NOT NULL,
   PRIMARY KEY ("tconst", "nconst"),
-  FOREIGN KEY ("tconst") REFERENCES "title_basics" ("tconst"),
-  FOREIGN KEY ("nconst") REFERENCES "name_basics" ("nconst")
+  FOREIGN KEY ("tconst") REFERENCES "title_basics" ("tconst") ON DELETE CASCADE,
+  FOREIGN KEY ("nconst") REFERENCES "name_basics" ("nconst") ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;
 CREATE TABLE "title_writer" (
   "tconst" TEXT NOT NULL,
   "nconst" TEXT NOT NULL,
   "ordinal" INTEGER NOT NULL,
   PRIMARY KEY ("tconst", "nconst"),
-  FOREIGN KEY ("tconst") REFERENCES "title_basics" ("tconst"),
-  FOREIGN KEY ("nconst") REFERENCES "name_basics" ("nconst")
+  FOREIGN KEY ("tconst") REFERENCES "title_basics" ("tconst") ON DELETE CASCADE,
+  FOREIGN KEY ("nconst") REFERENCES "name_basics" ("nconst") ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;
 CREATE TABLE "title_episode" (
   "tconst" TEXT NOT NULL,
@@ -60,8 +60,8 @@ CREATE TABLE "title_episode" (
   "seasonNumber" INTEGER,
   "episodeNumber" INTEGER,
   PRIMARY KEY ("tconst"),
-  FOREIGN KEY ("tconst") REFERENCES "title_basics" ("tconst"),
-  FOREIGN KEY ("parentTconst") REFERENCES "title_basics" ("tconst")
+  FOREIGN KEY ("tconst") REFERENCES "title_basics" ("tconst") ON DELETE CASCADE,
+  FOREIGN KEY ("parentTconst") REFERENCES "title_basics" ("tconst") ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;
 CREATE TABLE "title_principals" (
   "tconst" TEXT NOT NULL,
@@ -71,15 +71,15 @@ CREATE TABLE "title_principals" (
   "job" TEXT,
   "characters" TEXT,
   PRIMARY KEY ("tconst", "ordering"),
-  FOREIGN KEY ("tconst") REFERENCES "title_basics" ("tconst"),
-  FOREIGN KEY ("nconst") REFERENCES "name_basics" ("nconst")
+  FOREIGN KEY ("tconst") REFERENCES "title_basics" ("tconst") ON DELETE CASCADE,
+  FOREIGN KEY ("nconst") REFERENCES "name_basics" ("nconst") ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;
 CREATE TABLE "title_ratings" (
   "tconst" TEXT NOT NULL,
   "averageRating" REAL,
   "numVotes" INTEGER,
   PRIMARY KEY ("tconst"),
-  FOREIGN KEY ("tconst") REFERENCES "title_basics" ("tconst")
+  FOREIGN KEY ("tconst") REFERENCES "title_basics" ("tconst") ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;
 CREATE TABLE "name_basics" (
   "nconst" TEXT NOT NULL,
@@ -95,17 +95,19 @@ CREATE TABLE "name_profession" (
   "profession" TEXT NOT NULL,
   "ordinal" INTEGER NOT NULL,
   PRIMARY KEY ("nconst", "profession"),
-  FOREIGN KEY ("nconst") REFERENCES "name_basics" ("nconst")
+  FOREIGN KEY ("nconst") REFERENCES "name_basics" ("nconst") ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;
 CREATE TABLE "name_known_for" (
   "nconst" TEXT NOT NULL,
   "tconst" TEXT NOT NULL,
   "ordinal" INTEGER NOT NULL,
   PRIMARY KEY ("nconst", "tconst"),
-  FOREIGN KEY ("nconst") REFERENCES "name_basics" ("nconst"),
-  FOREIGN KEY ("tconst") REFERENCES "title_basics" ("tconst")
+  FOREIGN KEY ("nconst") REFERENCES "name_basics" ("nconst") ON DELETE CASCADE,
+  FOREIGN KEY ("tconst") REFERENCES "title_basics" ("tconst") ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;
 CREATE TABLE _orphans (table_name TEXT NOT NULL, column_name TEXT NOT NULL, parent_table TEXT NOT NULL, dropped INTEGER NOT NULL, PRIMARY KEY (table_name, column_name)) STRICT;
+CREATE TABLE sqlite_stat1(tbl,idx,stat);
+CREATE TABLE sqlite_stat4(tbl,idx,neq,nlt,ndlt,sample);
 CREATE INDEX "ix_title_basics_titleType" ON "title_basics" ("titleType");
 CREATE INDEX "ix_title_basics_startYear" ON "title_basics" ("startYear");
 CREATE INDEX "ix_title_basics_primaryTitle" ON "title_basics" ("primaryTitle");
@@ -120,5 +122,3 @@ CREATE INDEX "ix_title_director_nconst" ON "title_director" ("nconst");
 CREATE INDEX "ix_title_writer_nconst" ON "title_writer" ("nconst");
 CREATE INDEX "ix_name_profession_profession" ON "name_profession" ("profession");
 CREATE INDEX "ix_name_known_for_tconst" ON "name_known_for" ("tconst");
-CREATE TABLE sqlite_stat1(tbl,idx,stat);
-CREATE TABLE sqlite_stat4(tbl,idx,neq,nlt,ndlt,sample);

@@ -5,10 +5,13 @@
     python3 build.py --force          # rebuild even if nothing changed
     python3 build.py --no-download    # build from files already in downloads/
     python3 build.py --keep-orphans   # keep rows whose foreign keys have no target
+    python3 build.py --smaller-max-mb 5   # keep the smaller database under 5 MB
+    python3 build.py --no-smaller     # don't create the smaller database
 
 The database is built into a temporary file and atomically renamed over
-imdb-non-commercial-datasets.sqlite3 only after every table loads and validates, so a failed run leaves
-the existing database untouched.
+imdb-non-commercial-datasets.sqlite3 only after every table loads and validates,
+so a failed run leaves the existing database untouched. It is then vacuumed, and
+a small sample (imdb-non-commercial-datasets-smaller.sqlite3) is extracted from it.
 
 Source and format: https://developer.imdb.com/non-commercial-datasets/
 """
@@ -32,6 +35,8 @@ ROOT = Path(__file__).resolve().parent
 DOWNLOAD_DIR = ROOT / "downloads"
 DB_PATH = ROOT / "imdb-non-commercial-datasets.sqlite3"
 BATCH = 50_000
+SMALLER_MAX_MB = 10  # size limit of the smaller database
+SMALLER_EPISODES = 3  # most-voted episodes kept per series in the smaller database
 
 # Column converters
 T = str  # text
@@ -155,7 +160,8 @@ JUNCTIONS = {
 # Declared foreign keys: (child table, child column, parent table, parent column).
 # By default, rows referencing titles/names missing from the datasets are deleted
 # after loading so every key holds (--keep-orphans keeps them). SQLite enforces the
-# keys only on connections that run PRAGMA foreign_keys = ON.
+# keys, including ON DELETE CASCADE, only on connections that run
+# PRAGMA foreign_keys = ON; the build itself never does.
 FOREIGN_KEYS = [
     ("title_akas", "titleId", "title_basics", "tconst"),
     ("title_crew", "tconst", "title_basics", "tconst"),
@@ -177,7 +183,9 @@ FOREIGN_KEYS = [
 
 def fk_clauses(table: str) -> str:
     return "".join(
-        f',\n  FOREIGN KEY ("{c}") REFERENCES "{pt}" ("{pc}")' for t, c, pt, pc in FOREIGN_KEYS if t == table
+        f',\n  FOREIGN KEY ("{c}") REFERENCES "{pt}" ("{pc}") ON DELETE CASCADE'
+        for t, c, pt, pc in FOREIGN_KEYS
+        if t == table
     )
 
 
@@ -396,12 +404,151 @@ def build(tmp: Path, drop: bool) -> None:
             actual = con.execute(f'SELECT count(*) FROM "{table}"').fetchone()[0]
             if actual != expected:
                 raise RuntimeError(f"{table}: {actual} rows, expected {expected}")
-        # No VACUUM: the database is built from scratch with no deletes, so it has
-        # no free pages to reclaim, and VACUUM would need a full temp copy (~25 GB).
         con.execute("ANALYZE")
         con.execute("PRAGMA journal_mode = DELETE")
     finally:
         con.close()
+
+
+def vacuum(db: Path) -> None:
+    """Compact db by writing a vacuumed copy next to it and renaming it into place.
+
+    VACUUM INTO needs space for one copy; a plain VACUUM would need a temporary
+    copy plus a rollback journal of the same size.
+    """
+    tmp = db.with_name(db.name + ".vacuuming")
+    tmp.unlink(missing_ok=True)
+    try:
+        con = sqlite3.connect(db, isolation_level=None)
+        try:
+            con.execute("VACUUM INTO ?", (str(tmp),))
+        finally:
+            con.close()
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    tmp.replace(db)
+
+
+def make_smaller(src: Path, dest: Path, top_n: int) -> None:
+    """Extract the top_n titles by numVotes, and every row tied to them, into dest.
+
+    Also adds the SMALLER_EPISODES most-voted episodes of each series among them,
+    so title_episode is not empty. Includes every name those titles reference, so
+    all foreign keys hold. Build metadata tables (_meta, _build, _orphans) are not
+    copied. Fails if any table ends up empty.
+    """
+    tmp = dest.with_name(dest.name + ".building")
+    tmp.unlink(missing_ok=True)
+    con = sqlite3.connect(tmp, isolation_level=None)
+    try:
+        con.execute("PRAGMA auto_vacuum = FULL")  # takes effect when the first table is created
+        con.execute("ATTACH DATABASE ? AS src", (f"file:{src.resolve()}?mode=ro",))
+        ddl = con.execute(
+            "SELECT type, sql FROM src.sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' "
+            "AND substr(tbl_name, 1, 1) <> '_' ORDER BY type = 'index', rowid"
+        ).fetchall()
+        for typ, sql in ddl:
+            if typ == "table":
+                con.execute(sql)
+        con.execute(
+            "CREATE TEMP TABLE t AS SELECT tconst FROM src.title_ratings ORDER BY numVotes DESC, tconst LIMIT ?",
+            (top_n,),
+        )
+        con.execute(
+            """
+            CREATE TEMP TABLE e AS
+            SELECT tconst FROM (
+                SELECT ep.tconst, row_number() OVER (
+                           PARTITION BY ep.parentTconst ORDER BY r.numVotes DESC, ep.tconst) AS rn
+                  FROM src.title_episode ep
+                  JOIN src.title_ratings r ON r.tconst = ep.tconst
+                 WHERE ep.parentTconst IN t
+            ) WHERE rn <= ?
+            """,
+            (SMALLER_EPISODES,),
+        )
+        con.executescript(
+            """
+            INSERT INTO t SELECT tconst FROM e WHERE tconst NOT IN t;
+            CREATE TEMP TABLE n AS
+                  SELECT nconst FROM src.title_principals WHERE tconst IN t AND nconst IS NOT NULL
+            UNION SELECT nconst FROM src.title_director   WHERE tconst IN t
+            UNION SELECT nconst FROM src.title_writer     WHERE tconst IN t;
+            BEGIN;
+            INSERT INTO main.title_basics     SELECT * FROM src.title_basics     WHERE tconst  IN t;
+            INSERT INTO main.name_basics      SELECT * FROM src.name_basics      WHERE nconst  IN n;
+            INSERT INTO main.title_akas       SELECT * FROM src.title_akas       WHERE titleId IN t;
+            INSERT INTO main.title_crew       SELECT * FROM src.title_crew       WHERE tconst  IN t;
+            INSERT INTO main.title_episode    SELECT * FROM src.title_episode    WHERE tconst  IN t
+                                                AND (parentTconst IS NULL OR parentTconst IN t);
+            INSERT INTO main.title_principals SELECT * FROM src.title_principals WHERE tconst  IN t;
+            INSERT INTO main.title_ratings    SELECT * FROM src.title_ratings    WHERE tconst  IN t;
+            INSERT INTO main.title_genre      SELECT * FROM src.title_genre      WHERE tconst  IN t;
+            INSERT INTO main.title_director   SELECT * FROM src.title_director   WHERE tconst  IN t;
+            INSERT INTO main.title_writer     SELECT * FROM src.title_writer     WHERE tconst  IN t;
+            INSERT INTO main.name_profession  SELECT * FROM src.name_profession  WHERE nconst  IN n;
+            INSERT INTO main.name_known_for   SELECT * FROM src.name_known_for   WHERE nconst  IN n AND tconst IN t;
+            COMMIT;
+            """
+        )
+        for typ, sql in ddl:
+            if typ == "index":
+                con.execute(sql)
+        con.execute("DETACH DATABASE src")
+        tables = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")]
+        empty = [t for t in tables if con.execute(f'SELECT count(*) FROM "{t}"').fetchone()[0] == 0]
+        if empty:
+            raise RuntimeError(f"{tmp.name}: empty tables: {', '.join(empty)}")
+        bad = con.execute("PRAGMA foreign_key_check").fetchall()
+        if bad:
+            raise RuntimeError(f"{tmp.name}: foreign_key_check failed: {bad[:5]}")
+        con.execute("ANALYZE")
+        con.execute("VACUUM")
+        con.close()
+    except BaseException:
+        con.close()
+        tmp.unlink(missing_ok=True)
+        raise
+    tmp.replace(dest)
+
+
+def fit_smaller(src: Path, dest: Path, max_bytes: int) -> int:
+    """Create dest with the largest top-N sample that fits in max_bytes. Returns N.
+
+    Doubles N until the file is too big, then bisects. Each try takes about a second.
+    """
+    trial = dest.with_name(dest.name + ".trial")
+    best = dest.with_name(dest.name + ".best")
+    best.unlink(missing_ok=True)
+
+    def fits(n: int) -> bool:
+        make_smaller(src, trial, n)
+        size = trial.stat().st_size
+        log(f"  top {n:,} titles: {size / 1e6:.2f} MB")
+        if size > max_bytes:
+            trial.unlink()
+            return False
+        trial.replace(best)
+        return True
+
+    try:
+        lo, hi = 0, 256  # lo fits (0 = nothing yet); hi is the next candidate
+        while fits(hi):
+            lo, hi = hi, hi * 2
+        while hi - lo > 1:
+            mid = (lo + hi) // 2
+            if fits(mid):
+                lo = mid
+            else:
+                hi = mid
+        if lo == 0:
+            raise RuntimeError(f"even the top 1 title does not fit in {max_bytes / 1e6:.1f} MB")
+        best.replace(dest)  # lo only grows when a try fits, so best holds the sample for lo
+        return lo
+    finally:
+        trial.unlink(missing_ok=True)
+        best.unlink(missing_ok=True)
 
 
 # --------------------------------------------------------------------------- main
@@ -417,7 +564,16 @@ def main() -> int:
         help="keep rows whose foreign keys reference missing titles/names (by default they are deleted)",
     )
     ap.add_argument("--db", type=Path, default=DB_PATH, help=f"database path (default: {DB_PATH.name})")
+    ap.add_argument(
+        "--smaller-max-mb",
+        type=float,
+        default=SMALLER_MAX_MB,
+        metavar="MB",
+        help=f"size limit of the smaller database (default: {SMALLER_MAX_MB})",
+    )
+    ap.add_argument("--no-smaller", action="store_true", help="don't create the smaller database")
     args = ap.parse_args()
+    smaller = args.db.with_name(f"{args.db.stem}-smaller{args.db.suffix}")
 
     DOWNLOAD_DIR.mkdir(exist_ok=True)
     if not args.no_download:
@@ -434,18 +590,26 @@ def main() -> int:
     drop = not args.keep_orphans
     if not args.force and built_from(args.db) == (current, drop):
         log(f"{args.db.name} is already up to date (use --force to rebuild)")
-        return 0
+    else:
+        tmp = args.db.with_name(args.db.name + ".building")
+        log(f"Building {tmp.name}")
+        t0 = time.monotonic()
+        try:
+            build(tmp, drop)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+        tmp.replace(args.db)
+        log(f"Built {args.db.name} ({(time.monotonic() - t0) / 60:.1f} min)")
+        t0 = time.monotonic()
+        log("Vacuuming")
+        vacuum(args.db)
+        log(f"Done: {args.db} ({args.db.stat().st_size / 1e9:.1f} GB, vacuum {(time.monotonic() - t0) / 60:.1f} min)")
 
-    tmp = args.db.with_name(args.db.name + ".building")
-    log(f"Building {tmp.name}")
-    t0 = time.monotonic()
-    try:
-        build(tmp, drop)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
-    tmp.replace(args.db)
-    log(f"Done: {args.db} ({args.db.stat().st_size / 1e9:.1f} GB, {(time.monotonic() - t0) / 60:.1f} min)")
+    if not args.no_smaller:  # takes seconds, so always regenerate
+        log(f"Creating {smaller.name} (up to {args.smaller_max_mb:g} MB)")
+        n = fit_smaller(args.db, smaller, int(args.smaller_max_mb * 1_000_000))
+        log(f"Done: {smaller} (top {n:,} titles, {smaller.stat().st_size / 1e6:.2f} MB)")
     return 0
 
 

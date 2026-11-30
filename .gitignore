@@ -1,5 +1,3 @@
 downloads/
-*.sqlite3
-*.sqlite3.building
-*.sqlite3-journal
+*.sqlite3*
 __pycache__/
