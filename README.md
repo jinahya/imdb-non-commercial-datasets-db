@@ -4,38 +4,48 @@ Builds a SQLite database (`imdb-non-commercial-datasets.sqlite3`) from the
 [IMDb non-commercial datasets](https://developer.imdb.com/non-commercial-datasets/)
 published at <https://datasets.imdbws.com/>.
 
-Requires Python 3.9+ and SQLite 3.37+ (for `STRICT` tables). No third-party packages.
+## Requirements
+
+- Python 3.9+ with SQLite 3.37+ (for `STRICT` tables). No third-party packages.
+- Disk: about 2 GB for `downloads/` and 25 GB for the database. A rebuild keeps
+  the old database until the new one is ready, so allow about 52 GB in total.
+- Time: about 20 minutes to download and 25 minutes to build (measured 2026-11).
 
 ## Usage
 
 ```sh
-python3 build.py                 # download changed files; rebuild if any source changed
-python3 build.py --force         # rebuild even if nothing changed
-python3 build.py --no-download   # build from what is already in downloads/
+python3 build.py                     # download changed files; rebuild if any source changed
+python3 build.py --force             # rebuild even if nothing changed
+python3 build.py --no-download       # build from what is already in downloads/
+python3 build.py --keep-orphans      # keep rows whose foreign keys have no target (see below)
 python3 build.py --db other.sqlite3  # write somewhere else
 ```
 
 - Downloads use `If-Modified-Since`, so unchanged files are not fetched again.
   Each file is gzip-verified before it replaces the previous copy.
-- The database is built as `imdb-non-commercial-datasets.sqlite3.building` and renamed over `imdb-non-commercial-datasets.sqlite3` only
-  after every table has loaded and passed validation. A failed run leaves the
-  old database untouched.
-- If the sources match the `_meta` of the current database, the build is skipped.
+- The database is built as `imdb-non-commercial-datasets.sqlite3.building` and
+  renamed over `imdb-non-commercial-datasets.sqlite3` only after every table has
+  loaded and passed validation. A failed run leaves the old database untouched.
+- If the sources and the `--keep-orphans` setting match the current database,
+  the build is skipped.
 
 ## Schema
+
+The full DDL is in [`.schema.sql`](.schema.sql). Tables are `STRICT` and
+`WITHOUT ROWID`, and the database uses `auto_vacuum = FULL`.
 
 One table per file (`.` → `_`), with the original column names. `\N` becomes
 `NULL`; years, counts, `ordering` and flags are `INTEGER`; `averageRating` is `REAL`.
 
-| Table | Primary key |
-|---|---|
-| `title_basics` | `tconst` |
-| `title_akas` | `titleId, ordering` |
-| `title_crew` | `tconst` |
-| `title_episode` | `tconst` |
-| `title_principals` | `tconst, ordering` |
-| `title_ratings` | `tconst` |
-| `name_basics` | `nconst` |
+| Table | Primary key | Rows (2026-11) |
+|---|---|---|
+| `title_basics` | `tconst` | 13.0M |
+| `title_akas` | `titleId, ordering` | 60.7M |
+| `title_crew` | `tconst` | 13.0M |
+| `title_episode` | `tconst` | 10.1M |
+| `title_principals` | `tconst, ordering` | 103.1M |
+| `title_ratings` | `tconst` | 1.7M |
+| `name_basics` | `nconst` | 15.9M |
 
 Junction tables split the comma-separated list columns into rows. `ordinal` is the
 1-based position in the original list.
@@ -48,10 +58,32 @@ Junction tables split the comma-separated list columns into rows. `ordinal` is t
 | `name_profession` | `nconst, profession, ordinal` | `name_basics.primaryProfession` |
 | `name_known_for` | `nconst, tconst, ordinal` | `name_basics.knownForTitles` |
 
-`_meta` records each source file's `Last-Modified`, its row count and when it was loaded.
+### Foreign keys
 
-No foreign keys are declared: the datasets contain many references to titles
-and names that are not in the other files.
+Every `tconst` and `nconst` reference is declared as a foreign key to
+`title_basics.tconst` or `name_basics.nconst`, so database tools can show the
+relationships. SQLite does not enforce them unless a connection runs
+`PRAGMA foreign_keys = ON`.
+
+A small number of references point to titles or names that are not in the
+datasets (as of 2026-11: 7,858 `title_principals.nconst`, 1,190
+`title_writer.nconst`, 454 `title_director.nconst`, 16 `name_known_for.tconst`,
+7 `title_episode.parentTconst`).
+
+- **Default:** those rows are deleted after loading, so every foreign key holds
+  and `PRAGMA foreign_key_check` returns nothing. The counts are recorded in
+  `_orphans`. The raw list columns (`title_crew.directors`, `title_crew.writers`,
+  `name_basics.knownForTitles`) are left as published and may still contain the
+  missing IDs.
+- **`--keep-orphans`:** those rows are kept. `PRAGMA foreign_key_check` lists them.
+
+### Metadata
+
+- `_meta`: each source file's `Last-Modified`, the rows loaded from it and when.
+- `_build`: build options (`drop_orphans` = `0` or `1`).
+- `_orphans`: rows deleted per foreign key (not present with `--keep-orphans`).
+
+## Example
 
 ```sql
 -- Top-rated feature films directed by Christopher Nolan
